@@ -1,0 +1,238 @@
+Tabla tax_file (una fila por archivo):
+Columna
+Tipo
+Nulo
+Ejemplo
+Para qué
+Identidad y archivo
+
+
+
+
+
+
+
+
+file_id
+UUID, PK
+No
+9d2e4c1a-...
+Identidad del archivo en todo el flujo
+original_file_name
+VARCHAR(255)
+No
+DDJJ Ganancias 2025.pdf
+Mostrarlo y usarlo en el email
+uploaded_by
+VARCHAR(128)
+No
+jperez (del token)
+Auditoría y destinatario
+object_key
+VARCHAR(512), UNIQUE
+No
+uploads/2026/11/9d2e....pdf
+Dónde está en S3
+size_bytes
+BIGINT
+Sí
+482113
+Llega con el evento de S3
+Estado
+
+
+
+
+
+
+
+
+status
+VARCHAR(32)
+No
+URLSent
+Uno de los 10 estados de la sección 6
+Una fecha por estado
+
+
+
+
+
+
+
+
+created_at
+TIMESTAMP
+No
+2026-11-29 20:00:00
+UploadUrlIssued: se pidió la URL
+uploaded_at
+TIMESTAMP
+Sí
+2026-11-29 20:01:12
+InProgress: hora del evento de S3
+url_sent_at
+TIMESTAMP
+Sí
+2026-11-29 20:01:15
+URLSent: ack de FB
+delivery_failed_at
+TIMESTAMP
+Sí
+
+
+DeliveryFailed
+callback_received_at
+TIMESTAMP
+Sí
+2026-11-29 20:02:40
+CallbackReceived
+purge_started_at
+TIMESTAMP
+Sí
+
+
+AutomaticPurge: venció el scheduler
+deleted_at
+TIMESTAMP
+Sí
+2026-11-29 20:02:41
+FileDeletedCallback o FileDeletedAutoPurge
+expired_at
+TIMESTAMP
+Sí
+
+
+UploadExpired
+Idempotencia
+
+
+
+
+
+
+
+
+last_event_id
+VARCHAR(64)
+Sí
+17793124-05d4-...
+Id del último mensaje de Kafka aplicado
+last_event_type
+VARCHAR(32)
+Sí
+FB_CALLBACK
+Tipo de ese mensaje
+Resultado de FB
+
+
+
+
+
+
+
+
+fb_result
+VARCHAR(16)
+Sí
+SUCCESS
+SUCCESS o FAILED
+fb_result_detail
+VARCHAR(500)
+Sí
+IMPORTED
+Código o mensaje de FB
+Reintentos y errores
+
+
+
+
+
+
+
+
+delivery_attempts
+INT, default 0
+No
+1
+Intentos de Signed URL + aviso a FB
+delete_attempts
+INT, default 0
+No
+0
+Intentos de borrado en S3. Lo usa el job de DeleteFailed
+last_error
+VARCHAR(500)
+Sí
+SIGNED_URL_TIMEOUT
+Último error técnico
+last_error_at
+TIMESTAMP
+Sí
+
+
+Cuándo ocurrió
+Rastreo con otros equipos
+
+
+
+
+
+
+
+
+signed_url_ref_id
+VARCHAR(64)
+Sí
+3b1f6c2e-...
+x-wu-externalRefId de la SignedURL API
+notification_status
+VARCHAR(16)
+Sí
+QUEUED
+PENDING, QUEUED o REJECTED
+notification_ref_id
+VARCHAR(64)
+Sí
+a7c9...
+x-wu-externalRefId del email
+Control
+
+
+
+
+
+
+
+
+updated_at
+TIMESTAMP
+No
+2026-11-29 20:02:41
+Último cambio
+version
+BIGINT
+No
+4
+@Version de JPA (bloqueo optimista)
+
+Cómo se logra la idempotencia sin una segunda tabla [P]. La máquina de estados ya la da: cada mensaje solo cambia la fila si está en el estado de origen esperado. El UPDATE lleva la condición en el WHERE; si afecta 0 filas, el mensaje es un duplicado o llegó tarde, y se confirma en Kafka sin hacer nada.
+Mensaje
+Solo se aplica si status es
+Si no
+Columnas que actualiza
+NEW_FILE
+UploadUrlIssued
+Ignorar y ack
+status, uploaded_at, size_bytes, last_event_*
+FB_CALLBACK
+URLSent
+Si es InProgress: excepción para reintentar (12.1). Si no: ignorar y ack
+status, callback_received_at, fb_result*, last_event_*
+AUTOMATIC_DELETE
+URLSent o DeliveryFailed
+Ignorar y ack
+status, purge_started_at, last_event_*
+
+last_event_id sirve para distinguir en los logs "es el mismo mensaje repetido" de "otro mensaje ganó antes". No es imprescindible para la corrección.
+Un caso a cuidar. Si el usuario sube justo antes de que caduque la URL y el evento de S3 llega tarde, el job de expiración podría marcar UploadExpired antes de que llegue NEW_FILE. Para evitarlo [P], el job marca como expiradas solo las filas con created_at de hace más de 15 minutos (la URL dura 5).
