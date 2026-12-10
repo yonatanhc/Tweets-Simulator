@@ -1,0 +1,21 @@
+stateDiagram-v2
+    [*] --> UploadUrlIssued: pide URL de subida
+    UploadUrlIssued --> InProgress: NewFile consumido
+    UploadUrlIssued --> UploadExpired: URL caducada sin subida
+
+    InProgress --> URLSent: ack de FB
+    InProgress --> DeliveryFailed: fallo tecnico tras reintentos
+    URLSent --> CallbackReceived: callback consumido
+    URLSent --> AutomaticPurge: scheduler vencio
+    DeliveryFailed --> AutomaticPurge: scheduler vencio
+
+    CallbackReceived --> FileDeletedCallback: S3 delete OK
+    AutomaticPurge --> FileDeletedAutoPurge: S3 delete OK
+    CallbackReceived --> DeleteFailed: S3 delete falla
+    AutomaticPurge --> DeleteFailed: S3 delete falla
+    DeleteFailed --> FileDeletedCallback: reintento OK
+    DeleteFailed --> FileDeletedAutoPurge: reintento OK
+
+    FileDeletedCallback --> [*]
+    FileDeletedAutoPurge --> [*]
+    UploadExpired --> [*]
